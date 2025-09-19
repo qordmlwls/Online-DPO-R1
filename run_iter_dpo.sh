@@ -10,8 +10,20 @@ base_path="./iter_dpo_numina_rule_reward"
 mkdir $base_path
 iteration_prefix="Train"
 best_of_k=8
-my_world_size=8
+my_world_size=4
 NUM_GPUS=$my_world_size
+
+# # Define available CUDA devices (customize these device numbers as needed)
+# CUDA_DEVICES=(1 3 4 5)  # You can modify this array to use specific GPUs
+# # Example: CUDA_DEVICES=(0 2 4 6) to use only even-numbered GPUs
+# # Example: CUDA_DEVICES=(1 3 5 7) to use only odd-numbered GPUs
+
+CUDA_DEVICES=(1 3 4 5)
+
+# NUM_GPUS=${#CUDA_DEVICES[@]}
+
+export CUDA_VISIBLE_DEVICES=$(IFS=,; echo "${CUDA_DEVICES[*]}")
+
 
 
 # Function to run a set of operations for a model iteration
@@ -23,12 +35,13 @@ run_iteration() {
     local model_output=$5
 
     conda activate vllm
-    my_world_size=8
+    my_world_size=4
     infer_model=$2
     prompt_dir=$3
     output_dir=$4
         for i in $(seq 0 $((NUM_GPUS - 1))); do
-        CUDA_VISIBLE_DEVICES=$i python ./generation/gen_hf.py \
+        device_id=${CUDA_DEVICES[$i]}
+        CUDA_VISIBLE_DEVICES=$device_id python ./generation/gen_hf.py \
             --model_name_or_path $model_path \
             --dataset_name_or_path $jsonl_input \
             --output_dir $json_output \
@@ -41,12 +54,18 @@ run_iteration() {
     wait # Ensure all inference processes finish
     
     # Merge the generated data
-    python ./generation/merge_data.py --base_path ${output_dir} --output_dir "${output_dir}_data.jsonl" --num_datasets 8
+    python ./generation/merge_data.py --base_path ${output_dir} --output_dir "${output_dir}_data.jsonl" --num_datasets 4
     
     # Perform reward labeling
     python reward_labeling.py --dataset_name_or_path "${output_dir}_data.jsonl" --output_dir $model_output
    
     conda activate rlhflow
+    
+    # Set wandb configuration
+    export WANDB_PROJECT="online-dpo-iterations"
+    export WANDB_TAGS="iteration_${i},dpo_training,qwen_math"
+    export WANDB_NOTES="DPO iteration ${i} with ${iteration_name}"
+    
     cat <<EOT > dpo_config.yaml
 run_name: $iteration
 output_dir: $iteration
@@ -76,6 +95,10 @@ label_smoothing: 0.1
 eot_token: <|im_end|>
 EOT
 
+  export CUDA_VISIBLE_DEVICES=$(IFS=,; echo "${CUDA_DEVICES[*]}")
+
+  MASTER_PORT=$((RANDOM%30000+20000))
+  
     accelerate launch --config_file ./configs/zero3.yaml dpo_iteration/run_dpo.py dpo_config.yaml
 }
 
