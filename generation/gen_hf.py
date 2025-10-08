@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 from dataclasses import dataclass, field
 from typing import List, Optional
+from pathlib import Path
 import numpy as np
 import torch
 from datasets import load_dataset, get_dataset_config_names, concatenate_datasets
@@ -122,8 +123,52 @@ llm = LLM(
     #max_model_len=script_args.max_input_length,
     load_format="auto",
     seed=42,
+    enable_chunked_prefill=False,  # chunked prefill crashes on H100; force eager-style prefill
 )
 tokenizer = AutoTokenizer.from_pretrained(model_path)
+
+
+def load_local_or_hf(spec: str, split: str):
+    path = Path(spec)
+    if path.exists():
+        # Search typical folders (spec itself and spec/data) for cached shards.
+        search_roots = []
+        if path.is_file():
+            search_roots.append(path)
+        else:
+            search_roots.extend([path, path / "data"])
+
+        data_files = []
+        for root in search_roots:
+            if not root.exists():
+                continue
+            if root.is_file():
+                data_files = [root]
+                break
+            for pattern in ("*.parquet", "*.jsonl", "*.json"):
+                candidates = sorted(root.glob(pattern))
+                if candidates:
+                    data_files = candidates
+                    break
+            if data_files:
+                break
+
+        if not data_files:
+            raise FileNotFoundError(f"No data files found under {spec}")
+
+        suffix = data_files[0].suffix.lower()
+        if suffix == ".parquet":
+            builder = "parquet"
+        elif suffix in (".json", ".jsonl"):
+            builder = "json"
+        else:
+            raise ValueError(f"Unsupported local dataset format: {data_files[0]}")
+
+        file_list = [str(p) for p in data_files]
+        return load_dataset(builder, data_files={split: file_list}, split=split)
+
+    return load_dataset(spec, split=split)
+
 
 sampling_params = SamplingParams(
     temperature=script_args.temperature,
@@ -135,7 +180,7 @@ sampling_params = SamplingParams(
 )
 
 
-ds = load_dataset(script_args.dataset_name_or_path, split="train")
+ds = load_local_or_hf(script_args.dataset_name_or_path, split="train")
 
 # ## loading for MATH training set
 # configs = get_dataset_config_names(script_args.dataset_name_or_path)

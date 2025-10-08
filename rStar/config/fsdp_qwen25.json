@@ -1,0 +1,9 @@
+{
+  "transformer_layer_cls_to_wrap": ["Qwen2DecoderLayer"],
+  "limit_all_gathers": true,
+  "use_orig_params": false,
+  "forward_prefetch": true,
+  "backward_prefetch": "backward_post",
+  "activation_checkpointing": true,
+  "sync_module_states": true
+}

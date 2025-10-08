@@ -19,6 +19,12 @@ from trl import (
 from trl.commands.cli_utils import TrlParser
 from dpo import MyDPOTrainer
 
+
+# Disable Flash SDP kernels; they can segfault intermittently on H100 in this setup.
+torch.backends.cuda.enable_flash_sdp(False)
+torch.backends.cuda.enable_mem_efficient_sdp(False)
+torch.backends.cuda.enable_math_sdp(True)
+
 @dataclass
 class ScriptArguments:
     """
@@ -199,8 +205,8 @@ if __name__ == "__main__":
     # 1. load a pretrained model
     model = AutoModelForCausalLM.from_pretrained(
         model_config.model_name_or_path,
-        attn_implementation="flash_attention_2",
-        torch_dtype=torch.float16,
+        attn_implementation="sdpa",  # FlashAttn2 occasionally segfaults on H100; sdpa is slower but stable
+        torch_dtype=torch.bfloat16,
     )
     model.config.use_cache = False
 
@@ -218,9 +224,15 @@ if __name__ == "__main__":
     model_ref = AutoModelForCausalLM.from_pretrained(
         ref_name,
         torch_dtype=torch.bfloat16,
-        attn_implementation="flash_attention_2",
+        attn_implementation="sdpa",
     )
-    tokenizer = AutoTokenizer.from_pretrained(model_config.model_name_or_path)
+    tokenizer = AutoTokenizer.from_pretrained(
+        model_config.model_name_or_path,
+        use_fast=False,
+    )
+    if training_args.max_length is not None:
+        tokenizer.model_max_length = training_args.max_length
+        tokenizer.init_kwargs["model_max_length"] = training_args.max_length
     if script_args.eos_padding:
         tokenizer.pad_token = tokenizer.eos_token
     else:
