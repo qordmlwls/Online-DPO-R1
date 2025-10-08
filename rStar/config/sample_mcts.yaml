@@ -22,4 +22,4 @@ max_model_len: 4096
 c_puct: 2
 terminal_sample: True
 llm_gpu_memory_utilization: 0.97
-tp: 8
+tp: 4
